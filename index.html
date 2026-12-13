@@ -17,12 +17,14 @@ label{display:block;margin-top:12px;font-size:.85rem;color:var(--mute)}
 textarea{width:100%;min-height:84px;margin-top:4px;padding:10px;font:inherit;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink)}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .row button{padding:9px 14px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+#link{font-size:.85rem;margin-top:8px}#link.ok{color:#5fbf7a}#link.no{color:var(--warn)}
 small{display:block;margin-top:16px;color:var(--mute);font-size:.78rem}
 </style>
 </head>
 <body>
 <h1>Speak Tzotzil</h1>
 <p>Helper for the Bats'i K'op study app. Press the button, say a short sentence in Chamula Tzotzil, press again. Keep this window open next to the app.</p>
+<div id="link" class="no">Not connected to the app yet. Click Speak Tzotzil in the app.</div>
 <button id="rec" type="button" aria-pressed="false">Start talking</button>
 <div id="stat" role="status"></div>
 <label for="out">What it heard (you can fix it)</label>
@@ -50,7 +52,16 @@ async function transcribe(wav){
   const txt=await (await fetch(SPACE+"/gradio_api/call/predict/"+id)).text();
   const m=txt.match(/event:\s*complete\s*\ndata:\s*(.*)/);if(!m)throw new Error(/event:\s*error/.test(txt)?"the listening server reported an error":"no answer from the listening server");
   const d=JSON.parse(m[1]);return String(Array.isArray(d)?d[0]:d||"")}
-function toApp(text){try{if(window.opener&&!window.opener.closed){window.opener.postMessage({bkText:text},"*");return true}}catch(e){}return false}
+/* The app pings this window; whoever pinged last is where the text goes. The app answers each text with an "ack". */
+let appWin=null,ackWait=null;
+window.addEventListener("message",e=>{const d=e.data;if(!d)return;
+  if(d.bkPing){const first=!appWin;appWin=e.source;$("#link").textContent="Connected to the app";$("#link").className="ok";if(first&&!busy&&!$("#stat").textContent)stat("")}
+  if(d.bkAck&&ackWait){ackWait(true)}});
+function toApp(text){return new Promise(res=>{const ws=[];try{if(appWin&&!appWin.closed)ws.push(appWin)}catch(e){}try{if(window.opener&&!window.opener.closed&&window.opener!==appWin)ws.push(window.opener)}catch(e){}
+  if(!ws.length){res(false);return}
+  const t=setTimeout(()=>{ackWait=null;res(false)},2000);ackWait=ok=>{clearTimeout(t);ackWait=null;res(ok)};
+  for(const w of ws){try{w.postMessage({bkText:text},"*")}catch(e){}}})}
+const NOAPP="The app didn't answer. Click Speak Tzotzil in the app again, then press Send to the app here.";
 async function finish(blob){busy=true;$("#rec").disabled=true;
   try{stat("Getting the recording ready…");const {wav,sec}=await toWav(blob);
     if(sec<0.4){stat("That was too short. Try again.");return}
@@ -58,7 +69,7 @@ async function finish(blob){busy=true;$("#rec").disabled=true;
     stat("Listening… about 10 seconds");const raw=await transcribe(wav),text=toInali(raw);
     $("#out").value=text;
     if(!text){stat("It heard nothing. Try again, closer to the microphone.");return}
-    stat(toApp(text)?"Sent to the app. Check it there, then press Send.":"Heard it. The app window isn't connected, so use Copy.")}
+    stat("Sending to the app…");stat((await toApp(text))?"Sent to the app. Check it there, then press Send.":"Heard it. "+NOAPP)}
   catch(e){stat("It didn't work: "+(e&&e.message||e))}
   finally{busy=false;$("#rec").disabled=false}}
 $("#rec").onclick=async()=>{if(busy)return;const b=$("#rec");
@@ -68,9 +79,9 @@ $("#rec").onclick=async()=>{if(busy)return;const b=$("#rec");
   chunks=[];rec=new MediaRecorder(stream);rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
   rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());b.setAttribute("aria-pressed","false");b.textContent="Start talking";finish(new Blob(chunks,{type:rec.mimeType}))};
   rec.start();b.setAttribute("aria-pressed","true");b.textContent="Stop";stat("Recording… press Stop when you finish")};
-$("#send").onclick=()=>{const t=$("#out").value.trim();if(!t)return;stat(toApp(t)?"Sent to the app.":"The app window isn't connected. Use Copy.")};
+$("#send").onclick=async()=>{const t=$("#out").value.trim();if(!t){stat("Nothing to send yet. Record a sentence first, or type in the box.");return}stat("Sending to the app…");stat((await toApp(t))?"Sent to the app. Check it there, then press Send.":NOAPP)};
 $("#copy").onclick=async()=>{try{await navigator.clipboard.writeText($("#out").value);stat("Copied.")}catch(e){stat("Couldn't copy. Select the text and copy it by hand.")}};
-try{if(window.opener)window.opener.postMessage({bkHello:1},"*");else stat("Open this from the Speak Tzotzil button in the app so the text can be sent back.")}catch(e){}
+try{if(window.opener)window.opener.postMessage({bkHello:1},"*")}catch(e){}
 </script>
 </body>
 </html>
