@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Speak Tzotzil - Bats'i K'op helper</title>
+<style>
+:root{--bg:#0e1a24;--ink:#eef4f7;--mute:#9fb3bf;--acc:#7cc7e0;--accink:#06202b;--line:#24394a;--warn:#f0b86a}
+@media (prefers-color-scheme:light){:root{--bg:#f6f8f9;--ink:#12222c;--mute:#51656f;--acc:#12708f;--accink:#fff;--line:#d3dde2;--warn:#8a5a00}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,Segoe UI,Roboto,sans-serif;padding:16px}
+h1{font-size:1.15rem;margin:0 0 4px}p{margin:6px 0;color:var(--mute);font-size:.9rem}
+#rec{display:block;width:100%;margin:14px 0 8px;padding:18px;font-size:1.15rem;font-weight:600;border-radius:14px;border:1px solid var(--acc);background:var(--acc);color:var(--accink);cursor:pointer}
+#rec[aria-pressed="true"]{background:#c0392b;border-color:#c0392b;color:#fff}
+#rec:disabled{opacity:.6;cursor:default}
+#stat{min-height:1.4em;color:var(--warn);font-size:.95rem}
+label{display:block;margin-top:12px;font-size:.85rem;color:var(--mute)}
+textarea{width:100%;min-height:84px;margin-top:4px;padding:10px;font:inherit;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.row button{padding:9px 14px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+small{display:block;margin-top:16px;color:var(--mute);font-size:.78rem}
+</style>
+</head>
+<body>
+<h1>Speak Tzotzil</h1>
+<p>Helper for the Bats'i K'op study app. Press the button, say a short sentence in Chamula Tzotzil, press again. Keep this window open next to the app.</p>
+<button id="rec" type="button" aria-pressed="false">Start talking</button>
+<div id="stat" role="status"></div>
+<label for="out">What it heard (you can fix it)</label>
+<textarea id="out" spellcheck="false"></textarea>
+<div class="row"><button id="send" type="button">Send to the app</button><button id="copy" type="button">Copy</button></div>
+<small>Listening is done by Meta's MMS Chamula speech model on a public demo server (UNESCO/MMS on Hugging Face), about 10 seconds a sentence. Your recording is sent to that server to be turned into text. It makes mistakes: check the text before you use it. Non-commercial use.</small>
+<script>
+const SPACE="https://unesco-mms.hf.space",LANG="tzo-dialect_chamula (Tzotzil)";
+const $=s=>document.querySelector(s),stat=t=>{$("#stat").textContent=t};
+let rec=null,chunks=[],stream=null,busy=false;
+/* Bible (Liga) spelling from the model -> school (INALI) spelling */
+function toInali(s){return s.toLowerCase().replace(/q'u|qu'/g,"k'").replace(/qu/g,"k").replace(/c(?!h)/g,"k").replace(/\s+/g," ").trim()}
+function wav16k(f32){const n=f32.length,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){const x=Math.max(-1,Math.min(1,f32[i]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}return new Blob([b],{type:"audio/wav"})}
+async function toWav(blob){const AC=window.AudioContext||window.webkitAudioContext,ac=new AC();let buf;try{buf=await ac.decodeAudioData(await blob.arrayBuffer())}finally{ac.close()}
+  const len=Math.max(1,Math.ceil(buf.duration*16000)),off=new OfflineAudioContext(1,len,16000),src=off.createBufferSource();src.buffer=buf;src.connect(off.destination);src.start();
+  const r=await off.startRendering();return{wav:wav16k(r.getChannelData(0)),sec:buf.duration}}
+async function transcribe(wav){
+  const fd=new FormData();fd.append("files",wav,"speech.wav");
+  const up=await fetch(SPACE+"/gradio_api/upload",{method:"POST",body:fd});if(!up.ok)throw new Error("upload "+up.status);
+  const path=(await up.json())[0];
+  const ev=await fetch(SPACE+"/gradio_api/call/predict",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({data:[{path,meta:{_type:"gradio.FileData"}},LANG]})});
+  if(!ev.ok)throw new Error("start "+ev.status);const id=(await ev.json()).event_id;
+  const txt=await (await fetch(SPACE+"/gradio_api/call/predict/"+id)).text();
+  const m=txt.match(/event:\s*complete\s*\ndata:\s*(.*)/);if(!m)throw new Error(/event:\s*error/.test(txt)?"the listening server reported an error":"no answer from the listening server");
+  const d=JSON.parse(m[1]);return String(Array.isArray(d)?d[0]:d||"")}
+function toApp(text){try{if(window.opener&&!window.opener.closed){window.opener.postMessage({bkText:text},"*");return true}}catch(e){}return false}
+async function finish(blob){busy=true;$("#rec").disabled=true;
+  try{stat("Getting the recording ready…");const {wav,sec}=await toWav(blob);
+    if(sec<0.4){stat("That was too short. Try again.");return}
+    if(sec>30){stat("Keep it under 30 seconds. Try a shorter sentence.");return}
+    stat("Listening… about 10 seconds");const raw=await transcribe(wav),text=toInali(raw);
+    $("#out").value=text;
+    if(!text){stat("It heard nothing. Try again, closer to the microphone.");return}
+    stat(toApp(text)?"Sent to the app. Check it there, then press Send.":"Heard it. The app window isn't connected, so use Copy.")}
+  catch(e){stat("It didn't work: "+(e&&e.message||e))}
+  finally{busy=false;$("#rec").disabled=false}}
+$("#rec").onclick=async()=>{if(busy)return;const b=$("#rec");
+  if(rec&&rec.state==="recording"){rec.stop();return}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})}
+  catch(e){stat("The microphone is blocked. Allow it for this page and try again.");return}
+  chunks=[];rec=new MediaRecorder(stream);rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());b.setAttribute("aria-pressed","false");b.textContent="Start talking";finish(new Blob(chunks,{type:rec.mimeType}))};
+  rec.start();b.setAttribute("aria-pressed","true");b.textContent="Stop";stat("Recording… press Stop when you finish")};
+$("#send").onclick=()=>{const t=$("#out").value.trim();if(!t)return;stat(toApp(t)?"Sent to the app.":"The app window isn't connected. Use Copy.")};
+$("#copy").onclick=async()=>{try{await navigator.clipboard.writeText($("#out").value);stat("Copied.")}catch(e){stat("Couldn't copy. Select the text and copy it by hand.")}};
+try{if(window.opener)window.opener.postMessage({bkHello:1},"*");else stat("Open this from the Speak Tzotzil button in the app so the text can be sent back.")}catch(e){}
+</script>
+</body>
+</html>
