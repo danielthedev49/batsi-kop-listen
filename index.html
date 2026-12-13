@@ -82,6 +82,9 @@ $("#rec").onclick=async()=>{if(busy)return;const b=$("#rec");
 $("#send").onclick=async()=>{const t=$("#out").value.trim();if(!t){stat("Nothing to send yet. Record a sentence first, or type in the box.");return}stat("Sending to the app…");stat((await toApp(t))?"Sent to the app. Check it there, then press Send.":NOAPP)};
 $("#copy").onclick=async()=>{try{await navigator.clipboard.writeText($("#out").value);stat("Copied.")}catch(e){stat("Couldn't copy. Select the text and copy it by hand.")}};
 try{if(window.opener)window.opener.postMessage({bkHello:1},"*")}catch(e){}
+/* When shown inside the app (embedded), talk to the parent page instead, and report whether the microphone is allowed here. */
+if(window.parent&&window.parent!==window){appWin=window.parent;let mic=null;try{mic=(document.featurePolicy||document.permissionsPolicy).allowsFeature("microphone")}catch(e){mic="unknown"}
+  try{window.parent.postMessage({bkHello:1,bkDiag:{embedded:true,mic}},"*")}catch(e){}}
 </script>
 </body>
 </html>
