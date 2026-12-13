@@ -24,7 +24,7 @@ small{display:block;margin-top:16px;color:var(--mute);font-size:.78rem}
 <body>
 <h1>Speak Tzotzil</h1>
 <p>Helper for the Bats'i K'op study app. Press the button, say a short sentence in Chamula Tzotzil, press again. Keep this window open next to the app.</p>
-<div id="link" class="no">Not connected to the app yet. Click Speak Tzotzil in the app.</div>
+<div id="link" class="no">Not linked to the app. That is fine: the words will be copied for you to paste (Ctrl+V).</div>
 <button id="rec" type="button" aria-pressed="false">Start talking</button>
 <div id="stat" role="status"></div>
 <label for="out">What it heard (you can fix it)</label>
@@ -61,7 +61,7 @@ function toApp(text){return new Promise(res=>{const ws=[];try{if(appWin&&!appWin
   if(!ws.length){res(false);return}
   const t=setTimeout(()=>{ackWait=null;res(false)},2000);ackWait=ok=>{clearTimeout(t);ackWait=null;res(ok)};
   for(const w of ws){try{w.postMessage({bkText:text},"*")}catch(e){}}})}
-const NOAPP="The app didn't answer. Click Speak Tzotzil in the app again, then press Send to the app here.";
+const NOAPP="The app isn't linked to this page. Press Copy, then paste into the app's message box with Ctrl+V.";
 async function finish(blob){busy=true;$("#rec").disabled=true;
   try{stat("Getting the recording ready…");const {wav,sec}=await toWav(blob);
     if(sec<0.4){stat("That was too short. Try again.");return}
@@ -69,7 +69,8 @@ async function finish(blob){busy=true;$("#rec").disabled=true;
     stat("Listening… about 10 seconds");const raw=await transcribe(wav),text=toInali(raw);
     $("#out").value=text;
     if(!text){stat("It heard nothing. Try again, closer to the microphone.");return}
-    stat("Sending to the app…");stat((await toApp(text))?"Sent to the app. Check it there, then press Send.":"Heard it. "+NOAPP)}
+    stat("Sending to the app…");if(await toApp(text)){stat("Sent to the app. Check it there, then press Send.")}
+    else{let c=false;try{await navigator.clipboard.writeText(text);c=true}catch(e){}stat(c?"Heard it and copied it. Go to the app, click in the message box and press Ctrl+V.":"Heard it. Press Copy, then paste it into the app's message box with Ctrl+V.")}}
   catch(e){stat("It didn't work: "+(e&&e.message||e))}
   finally{busy=false;$("#rec").disabled=false}}
 $("#rec").onclick=async()=>{if(busy)return;const b=$("#rec");
